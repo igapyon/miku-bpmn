@@ -1,14 +1,22 @@
 # split-run 公開仕様 0.8.2
 
-Node.js 22 以上。node miku-bpmn.mjs --version は版番号を出力します。以下は通常の JSON モードです。各回に同じ --run-dir DIR を指定します。
+この文書は CLI を呼び出すエージェントやプログラム向けです。インストールと最初の実行は [クイックスタート](../README.md#クイックスタート) を参照してください。
+
+Node.js 22 以上で動作します。`node miku-bpmn.mjs --version` は版番号を出力します。以下は通常の JSON モードです。開始、状態取得、回答で同じ `--run-dir DIR` を指定します。
 
 ```text
 split-run start FILE.bpmn [--inputs JSON] [--work-dir DIR] [--definition-root DIR] [--stop-after STEP_ID] --run-dir DIR
 split-run next RUN_ID --run-dir DIR
-split-run respond RUN_ID RESPONSE_ID --value JSON --run-dir DIR
+split-run respond RUN_ID RESPONSE_ID --value VALUE --run-dir DIR
 ```
 
-start は新しい実行を作成します。入力は JSON オブジェクトです。ID で開始する場合は FILE.bpmn を P00001 などに置換し、--definition-root で定義の場所を指定します。next は現在の状態を取得します。respond は直近の next.responseId と outputSchema に従う回答を渡します。出力なしは '{}' です。service は信頼する定義でのみ --value の代わりに --allow-handlers を指定します。
+start は新しい実行を作成します。入力は JSON オブジェクトです。ID で開始する場合は FILE.bpmn を P00001 などに置換し、--definition-root で定義の場所を指定します。next は現在の状態を取得します。respond は現在の工程に回答します。実行を識別する `runId` と、その待機位置に対する `next.responseId` を渡します。古い応答 ID は拒否されます。
+
+| next.kind | 呼び出し側の操作 |
+| --- | --- |
+| `task` | 指示と入力に従って作業し、結果を JSON オブジェクトで渡します。出力指定がなければ `--value '{}'` を使います。 |
+| `user` | 人の回答を受け取ります。`next.outputSchema` があれば対応する JSON オブジェクトを渡します。通常の三択では `--value approve`、`revise`、`cancel` を使えます。日本語の承認・再検討・中止にも対応します。 |
+| `service` | 信頼する定義の JavaScript を実行する場合に `--value` の代わりに `--allow-handlers` を指定します。 |
 
 成功時は標準出力に JSON オブジェクトを1個返します。共通項目は runId（文字列）、version（保存形式の整数）、revision（更新番号）、calls（呼び出し元の配列）、status です。
 
