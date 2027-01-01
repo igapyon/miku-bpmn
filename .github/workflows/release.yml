@@ -1,0 +1,25 @@
+name: Release runtime
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          version="$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "v$version"
+          npm ci --ignore-scripts
+          npm test
+          npm run build:bundle:zip
+          gh release create "$GITHUB_REF_NAME" "bundle/miku-bpmn-$version.zip" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
