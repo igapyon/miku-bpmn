@@ -1,6 +1,6 @@
 # miku-bpmn
 
-Node.js 22 以上で BPMN の実行を開始し、人やエージェントの回答を待って再開する CLI です。配布物 miku-bpmn-0.8.1.zip を展開し、展開先で実行します。依存パッケージは CLI に含まれます。
+Node.js 22 以上で BPMN の実行を開始し、人やエージェントの回答を待って再開する CLI です。配布物 miku-bpmn-0.8.2.zip を展開し、展開先で実行します。依存パッケージは CLI に含まれます。
 
 ```sh
 node miku-bpmn.mjs --version
