@@ -11,7 +11,7 @@ Service Task を含む場合は .mjs に対応する宣言を置きます。
 `// miku:anchor Read` を対応する処理の前に置きます。
 Mermaid のソースには生成時に `%% miku:anchor Read` が入ります。
 
-ソースではリポジトリ直下、配布 ZIP では展開先の直下で実行します。
+以下の `src/cli.mjs` と `tests/processes/` を使う例は miku-bpmn のソースのルートで実行します。配布 ZIP から試す場合は [クイックスタート](../README.md#クイックスタート) の定義と `node miku-bpmn.mjs` を使います。
 
 ```sh
 node src/cli.mjs check tests/processes/P90013/P90013-00000.bpmn
@@ -126,7 +126,7 @@ node src/cli.mjs split-run reconcile RUN_ID RESPONSE_ID --allow-handlers --run-d
 強制終了で .lock が残った場合は、その run を使用するプロセスがいないことを確かめ、
 該当 run の .lock だけを取り除いてから next で待機位置を確認します。
 
-## 同梱例 P00004
+## miku-bpmn-skills の例 P00004
 
 [仕様を検討する](https://github.com/igapyon/miku-bpmn-skills/blob/6d39ead4a9a1669b7b88a418f2d571c606e0c478/skills/igapyon-miku-bpmn/examples/bpmn/P00004/P00004-00000.md)
 は分割形式で実行できます。split-run start にその隣の .bpmn を指定します。
@@ -225,12 +225,12 @@ miku ブロックの `equals_inputs: {tagCommit: expectedCommit}` は出力の t
 
 [P00201](https://github.com/igapyon/miku-bpmn-skills/blob/6d39ead4a9a1669b7b88a418f2d571c606e0c478/skills/igapyon-miku-bpmn/examples/bpmn/P00201/P00201-00000.md)
 は、更新があり配布物を確認できた場合に、隣のディレクトリにある
-P00002 を BPMN import で呼び出します。同梱例のルートを明示して開始します。
+P00002 を BPMN import で呼び出します。隣に miku-bpmn-skills を配置した場合は、次のように定義ルートを明示します。
 
 ```sh
 node src/cli.mjs split-run start \
-  skills/igapyon-miku-bpmn/examples/bpmn/P00201/P00201-00000.bpmn \
-  --definition-root skills/igapyon-miku-bpmn/examples/bpmn \
+  ../miku-bpmn-skills/skills/igapyon-miku-bpmn/examples/bpmn/P00201/P00201-00000.bpmn \
+  --definition-root ../miku-bpmn-skills/skills/igapyon-miku-bpmn/examples/bpmn \
   --run-dir /tmp/p00201-runs
 ```
 
@@ -252,12 +252,9 @@ split-check に定義のディレクトリを指定すると、子ディレク�
 工程の到達性と終了までの経路を調べます。問題があれば対象ファイルと
 理由をまとめて報告し、異常終了します。検査中に個別の .mjs は実行しません。
 
-    node src/cli.mjs split-check skills/igapyon-miku-bpmn/examples/bpmn
-    node src/cli.mjs split-check tests/processes
+    node src/cli.mjs split-check tests/processes/P90013
 
-配布 ZIP のビルドでは、収録予定の CLI とファイルだけを使って
-同梱例と P90013 を検査してから ZIP にします。外部のサービスや Git 操作の
-確認は各プロセスの実行で行います。
+ランタイムの ZIP 生成時には、梱包する CLI の版数を照合します。各 Skill が配布する定義の一括検査は、定義を管理する側で行います。
 
 ## アンカーをソースの位置から探す
 
@@ -325,19 +322,15 @@ run ID、run ディレクトリ、現在の応答 ID を使います。
 同じ応答 ID を再度読み取った場合は、表示済みの質問を繰り返す必要はありません。
 再検討で応答 ID が変わった場合は、今回の提案に対する回答を受け取ってから、その ID で応答します。
 
-## 同梱例を ID で開始する
+## 定義を ID で開始する
 
-同梱例は BPMN ファイルのパスを調べずに、プロセス ID で開始できます。
-P00004 のような短い番号は、その親定義 P00004-00000 を選びます。
-P90013-00001 のように定義を指定することもできます。
+定義のあるディレクトリを `--definition-root` で指定します。たとえばソースの P90013 を開始する場合は、先に「P90013 を実行する」の手順で作業場所と模擬ファイルを用意します。
 
-    node src/cli.mjs split-run start P00201 --run-dir /tmp/p00201-runs
-    node src/cli.mjs split-run start P00004 --run-dir /tmp/p00004-runs
+```sh
+node src/cli.mjs split-run start P90013 --definition-root tests/processes --run-dir "$work/runs" --work-dir "$work"
+```
 
-同梱例を ID で
-開始した場合は一覧のルートを使うので、別ディレクトリの子も参照できます。
-独自の定義は --definition-root を指定し、その直下または P00004 のような
-グループ別ディレクトリに配置します。候補が複数ある場合は .bpmn のパスを指定します。
+短い ID は親定義 `P90013-00000` を選びます。候補が複数ある場合は .bpmn のパスを指定します。
 
 ## 実行履歴を見る
 
