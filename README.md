@@ -93,12 +93,15 @@ node miku-bpmn.mjs --help
 
 ### 動作環境
 
-CLI の実行には Node.js 22 以上が必要です。エージェントから CLI を呼び出す場合は、次の環境で動作を確認しています。
+CLI の実行には Node.js 22 以上が必要です。OpenAI Codex と Anthropic Claude Code からの利用を、次の環境で確認しています。
 
-| OS | エージェント | モデル | 推論の強さ |
+| OS | エージェント | モデル | 推論の強さ・指定 |
 | --- | --- | --- | --- |
 | macOS | OpenAI Codex | GPT-6 Luna | Medium |
-| macOS | Claude Code | Haiku 5.5 | Medium |
+| macOS | Anthropic Claude Code | Haiku 5.5 | Medium |
+| macOS | Anthropic Claude Code | Sonnet 5.6 | Low 指定 |
+
+Sonnet 5.6 の試験では Codex が CLI を操作し、Claude Code の Sonnet に工程の判断を依頼しました。Low を指定しましたが、実効値は確認できていません。
 
 今後の Claude 試験は [Codex から Claude Code を呼び出す手順](docs/claude-code-testing.md) で進めます。
 
