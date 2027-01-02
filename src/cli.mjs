@@ -118,7 +118,12 @@ try {
   }
   }
 } catch (error) {
-  if (process.argv.includes("--json") && ["output_validation", "validation_retry_limit"].includes(error.code)) {
+  if (process.argv[2] === "split-run" && process.argv.includes("--json")) {
+    console.error(JSON.stringify({
+      code: typeof error.code === "string" && error.code.startsWith("split_") ? error.code : "split_execution_failed",
+      runId: error.runId, step: error.step, revision: error.revision
+    }));
+  } else if (process.argv.includes("--json") && ["output_validation", "validation_retry_limit"].includes(error.code)) {
     console.error(JSON.stringify({code:error.code, step:error.step, retryable:error.retryable, attempts:error.attempts, retryLimit:error.retryLimit, message:error.message}));
   } else {
     console.error(`[miku-bpmn] ${error.message}`);
