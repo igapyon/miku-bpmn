@@ -35,7 +35,7 @@ export async function splitCommand(command, file, options) {
     .filter(item => item.isFile() && item.name.endsWith(".bpmn"))
     .map(item => item.name.slice(0, -5));
   const root = await readBpmn(xml, [...siblingIds, ...(options["call-target"] ?? [])]);
-  const [process] = root.rootElements.filter(node => node.$type === "bpmn:Process");
+  const [process, ...otherProcesses] = root.rootElements.filter(node => node.$type === "bpmn:Process");
   const elements = [process, ...walk(process)];
   if (process.id !== key) throw new Error("Expected process ID " + key);
   const ids = new Set();
@@ -126,12 +126,32 @@ export async function splitCommand(command, file, options) {
       .replace(/^\x60\x60\x60miku[ \t]*\n[\s\S]*?^\x60\x60\x60[ \t]*(?:\n|$)/gm, "").trim();
     return [id, { body, line: range.line }];
   }));
-  return { id: key, namespace: root.targetNamespace, imports: (root.imports ?? []).map(item => ({
+  const unsupported = [
+    ...otherProcesses.map(node => (node.id ?? "(no ID)") + ": a second Process in the same file"),
+    ...elements.flatMap(node => unsupportedFeatures(node).map(feature => node.id + ": " + feature))
+  ];
+  return { id: key, unsupported, namespace: root.targetNamespace, imports: (root.imports ?? []).map(item => ({
     location: item.location, namespace: item.namespace
   })), contracts, instructions, elements: elements.map(node => ({
     id: node.id, type: node.$type, name: node.name,
     called: node.calledElement?.split(":").at(-1), defaultFlow: node.default?.id, from: node.sourceRef?.id, to: node.targetRef?.id, condition: node.conditionExpression?.body
   })) };
+}
+
+// Execution semantics that split-run does not implement. Viewing commands still accept them.
+function unsupportedFeatures(node) {
+  const found = [];
+  if (node.loopCharacteristics) found.push("loop or multi-instance marker");
+  if (node.eventDefinitions?.length || node.eventDefinitionRef?.length) found.push("event definition");
+  if (node.isForCompensation) found.push("compensation marker");
+  for (const name of ["startQuantity", "completionQuantity"]) {
+    if (node[name] !== undefined && node[name] !== 1) found.push(name + " other than 1");
+  }
+  if (node.$type === "bpmn:SequenceFlow" && node.conditionExpression && node.sourceRef.$type !== "bpmn:ExclusiveGateway") {
+    found.push("condition on a flow that does not leave an Exclusive Gateway");
+  }
+  if (node.default && node.$type !== "bpmn:ExclusiveGateway") found.push("default flow outside an Exclusive Gateway");
+  return found;
 }
 
 function* walk(owner) {

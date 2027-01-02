@@ -1,7 +1,21 @@
 import Ajv from "ajv";
 import { parse } from "yaml";
 
-const ajv = new Ajv({ allErrors: true, ownProperties: true });
+const ajvOptions = { allErrors: true, ownProperties: true };
+const ajv = new Ajv(ajvOptions);
+
+// Ajv registers $id globally per instance, so a schema with $id needs its own instance to be compiled again.
+function compile(schema) {
+  return (JSON.stringify(schema).includes('"$id":') ? new Ajv(ajvOptions) : ajv).compile(schema);
+}
+
+// Keeps type and value checks for supplied fields, and drops rules that depend on fields not answered yet.
+export function partialSplitSchema(schema) {
+  if (!schema || typeof schema !== "object") return schema;
+  const { required, minProperties, dependentRequired, dependentSchemas, dependencies,
+    if: condition, then, else: otherwise, not, anyOf, oneOf, allOf, ...rest } = schema;
+  return allOf ? { ...rest, allOf: allOf.map(partialSplitSchema) } : rest;
+}
 
 export function readSplitContracts(markdown, ids) {
   const contracts = new Map();
@@ -41,7 +55,7 @@ export function readSplitContracts(markdown, ids) {
           }
           contracts.set(anchor, { ...contract, bindings });
           for (const key of ["input_schema", "output_schema"]) {
-            if (contract[key]) ajv.compile(contract[key]);
+            if (contract[key]) compile(contract[key]);
           }
           if (contract.enums !== undefined) {
             if (!contract.enums || typeof contract.enums !== "object" || Array.isArray(contract.enums) || !Object.keys(contract.enums).length) {
@@ -81,7 +95,7 @@ export function readSplitContracts(markdown, ids) {
 
 export function verifySplitValue(schema, value, label) {
   if (!schema) return;
-  const validate = ajv.compile(schema);
+  const validate = compile(schema);
   if (!validate(value)) throw new Error(label + ": " + ajv.errorsText(validate.errors));
 }
 

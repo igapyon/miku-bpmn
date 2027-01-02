@@ -30,6 +30,15 @@ node src/cli.mjs locate tests/processes/P90013/P90013-00000.mjs --id Read
 | Call Activity | 子 Process を呼び出し、終了位置と結果を親に返す |
 | Exclusive Gateway | 条件による経路選択、または無条件の1本への合流 |
 
+次の指定を含む定義は、`split-run start` と `split-check` が要素の ID を示して拒否します。`check` と `mermaid` は閲覧用の図も扱うため、拒否しません。
+
+- 繰り返しと多重インスタンス、補償のマーカー、1 以外の startQuantity と completionQuantity
+- タイマー、エラーなどのイベント定義
+- 排他ゲートウェイ以外から出る矢印の条件と既定経路
+- 同じファイル内の2つ目の Process
+
+工程 ID の `input` は、プロセスの入力を参照する名前として予約しています。
+
 埋め込み Sub-Process と Parallel Gateway は split-run の実行対象外です。markdown-v2 のステップ実行では埋め込み工程を扱えます。XML の読み取りや図の表示だけでは実行可否を判定できません。
 
 ## P90013 を実行する
@@ -170,6 +179,7 @@ P90013 の承認・再検討・中止の記法も使えます。
 `next` の `partial` に確認済みの項目が出ます。新しい応答 ID で
 `--value '{"name":"採用名"}'` を返すと、両方が揃ったところで進みます。
 部分回答は出力契約を持つ User Task で使えます。
+部分回答では、渡した項目の型と値を検査します。`required` と、`if` / `then`、`anyOf` など項目の組み合わせによる条件は、回答を完了するときに検査します。
 
 親プロセスの途中までを依頼されたときは、開始時に
 `--stop-after P00001-00000-call-00003` のように親の Call Activity ID を指定します。
@@ -373,9 +383,15 @@ rawResponse は CLI に渡した値です。共有する場合は、これらの
 定義が異なる場合は、経路と図の対応を保てないため図の生成を停止します。
 その場合も JSON の履歴は参照できます。
 
+### 経路を決められない結果
+
+工程の結果を受理した後で、一致する分岐がない、子の入力が契約に合わないなどの問題が見つかると、CLI は結果を保存して `split_route_failed` で終了します。`next` の status は `route_failed` になり、`next.outputs` に保存した結果、`next.reason` に理由が入ります。
+
+Task と User Task では、同じ応答 ID で訂正した結果を `respond` に渡せます。Service Task の処理は再実行しません。保存された結果を確認し、定義か処理を直して新しい run を開始します。
+
 ### split-run のエラー形式
 
-`split-run start`、`respond`、`reconcile` に `--json` を指定すると、失敗時の標準エラーに JSON を出力します。成功時の出力と終了コードは従来どおりです。エラーには `code` があり、特定できる場合は `runId`、`step`、`revision` も含みます。入力値やハンドラー例外の原文を含めません。
+`split-run start`、`next`、`history`、`respond`、`reconcile` に `--json` を指定すると、失敗時の標準エラーに JSON を出力します。成功時の出力と終了コードは従来どおりです。エラーには `code` があり、特定できる場合は `runId`、`step`、`revision` も含みます。入力値やハンドラー例外の原文を含めません。理由の文が必要な場合は `--json` を外して確認します。
 
 | code | 意味 |
 | --- | --- |
@@ -385,6 +401,13 @@ rawResponse は CLI に渡した値です。共有する場合は、これらの
 | split_reconcile_unknown | 外部処理の結果を確定できない |
 | split_finished | 実行が完了済み |
 | split_invalid_response | 応答の形式または値を受理できない |
+| split_route_failed | 工程の結果に続く経路を決められない。開始直後なら run は作られない |
+| split_invalid_inputs | 開始時の入力を受理できない |
+| split_invalid_definition | 定義を読み込めない、または対応していない指定がある |
+| split_definition_changed | 開始後に定義が変更された |
+| split_run_not_found | 指定した保存先に run がない |
+| split_locked | 別の処理が run を使用中、または中断後のロックが残っている |
+| split_usage | 引数が誤っている、またはその操作で使わないオプションがある |
 | split_execution_failed | その他の実行失敗 |
 
 引き継ぎからの `resume` は既存の構文で実行します。保存済みイベントは `split-run history` で確認できます。
