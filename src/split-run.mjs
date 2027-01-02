@@ -376,6 +376,15 @@ export function splitRunDirectory(options) {
   return resolve(options["run-dir"] ?? ".miku-bpmn-runs");
 }
 
+function splitFailure(code, message, state) {
+  return Object.assign(new Error(message), {
+    code,
+    runId: state.runId,
+    step: state.process + "#" + state.current,
+    revision: state.revision
+  });
+}
+
 export async function runSplit(args, options) {
   const [operation, target, token] = args;
   if (!["start", "next", "history", "respond", "reconcile"].includes(operation) ||
@@ -426,72 +435,80 @@ export async function runSplit(args, options) {
       const model = tree.models.get(state.process);
       if (state.signature !== tree.signature) throw new Error("Definition changed since start");
       if (operation === "next") return report(state, model);
-      if (token !== state.responseId) throw new Error("Stale response ID");
-      if (state.pending && operation !== "reconcile") throw new Error("Run split-run reconcile before retrying this operation");
-      if (!state.pending && operation === "reconcile") throw new Error("No pending external operation");
+      if (token !== state.responseId) throw splitFailure("split_stale_response", "Stale response ID", state);
+      if (state.pending && operation !== "reconcile") throw splitFailure("split_reconcile_required", "Run split-run reconcile before retrying this operation", state);
+      if (!state.pending && operation === "reconcile") throw splitFailure("split_no_pending_effect", "No pending external operation", state);
       const node = model.nodes.get(state.current);
-      if (state.stopped || node.type === "bpmn:EndEvent") throw new Error("Run is finished");
+      if (state.stopped || node.type === "bpmn:EndEvent") throw splitFailure("split_finished", "Run is finished", state);
       const key = model.id + "#" + node.id;
       const inputs = resolveSplitInputs(node.contract, state.results, key);
       const structuredAnswer = node.type === "bpmn:UserTask" && node.contract?.output_schema;
       if (options.partial && (!structuredAnswer || operation !== "respond")) throw new Error("--partial requires a structured User Task response");
       let value;
       let rawResponse;
-      if (node.type === "bpmn:ServiceTask") {
-        if (!options["allow-handlers"]) throw new Error("Use --allow-handlers for trusted local code");
-        const external = node.contract?.effect === "external";
-        const executionId = state.pending?.executionId ?? randomUUID();
-        const module = await import(pathToFileURL(model.base + ".mjs"));
-        const handler = module.handlers && Object.hasOwn(module.handlers, node.id) ? module.handlers[node.id] : undefined;
-        const reconcile = module.reconcilers && Object.hasOwn(module.reconcilers, node.id) ? module.reconcilers[node.id] : undefined;
-        if (typeof handler !== "function" || (external && typeof reconcile !== "function")) {
-          throw new Error("Missing handler or reconciler for " + node.id);
-        }
-        const context = { workDir: state.workDir, inputs, results: state.results, runId, executionId };
-        if (operation === "reconcile") {
-          const outcome = await reconcile(context);
-          if (outcome?.status === "not-applied") {
-            recordEvent(state, "reconciled", key, { executionId, outcome: "not-applied", inputs: structuredClone(inputs) });
-            delete state.pending;
-            state.responseId = randomUUID();
-            await saveState(filename, state);
-            return report(state, model);
+      try {
+        if (node.type === "bpmn:ServiceTask") {
+          if (!options["allow-handlers"]) throw new Error("Use --allow-handlers for trusted local code");
+          const external = node.contract?.effect === "external";
+          const executionId = state.pending?.executionId ?? randomUUID();
+          const module = await import(pathToFileURL(model.base + ".mjs"));
+          const handler = module.handlers && Object.hasOwn(module.handlers, node.id) ? module.handlers[node.id] : undefined;
+          const reconcile = module.reconcilers && Object.hasOwn(module.reconcilers, node.id) ? module.reconcilers[node.id] : undefined;
+          if (typeof handler !== "function" || (external && typeof reconcile !== "function")) {
+            throw new Error("Missing handler or reconciler for " + node.id);
           }
-          if (outcome?.status !== "applied") throw new Error("External result is unknown at " + key);
-          recordEvent(state, "reconciled", key, { executionId, outcome: "applied", inputs: structuredClone(inputs), outputs: structuredClone(outcome.outputs) });
-          value = outcome.outputs;
+          const context = { workDir: state.workDir, inputs, results: state.results, runId, executionId };
+          if (operation === "reconcile") {
+            const outcome = await reconcile(context);
+            if (outcome?.status === "not-applied") {
+              recordEvent(state, "reconciled", key, { executionId, outcome: "not-applied", inputs: structuredClone(inputs) });
+              delete state.pending;
+              state.responseId = randomUUID();
+              await saveState(filename, state);
+              return report(state, model);
+            }
+            if (outcome?.status !== "applied") throw splitFailure("split_reconcile_unknown", "External result is unknown at " + key, state);
+            recordEvent(state, "reconciled", key, { executionId, outcome: "applied", inputs: structuredClone(inputs), outputs: structuredClone(outcome.outputs) });
+            value = outcome.outputs;
+          } else {
+            if (external) {
+              recordEvent(state, "effect-started", key, { executionId, inputs: structuredClone(inputs) });
+              state.pending = { key, executionId };
+              await saveState(filename, state);
+            }
+            value = await handler(context);
+          }
+        } else if (node.type === "bpmn:UserTask" && !structuredAnswer) {
+          rawResponse = options.value;
+          const decision = { "承認": "approve", "再検討": "revise", "中止": "cancel" }[options.value] ?? options.value;
+          if (!["approve", "revise", "cancel"].includes(decision)) {
+            throw new Error("Expected approve, revise or cancel. 回答を受け付けられませんでした。next で応答 ID を確認し、承認・再検討・中止のいずれかを指定してください。");
+          }
+          value = { decision };
         } else {
-          if (external) {
-            recordEvent(state, "effect-started", key, { executionId, inputs: structuredClone(inputs) });
-            state.pending = { key, executionId };
-            await saveState(filename, state);
-          }
-          value = await handler(context);
+          value = JSON.parse(options.value ?? "null");
+          if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object");
+          if (node.type === "bpmn:UserTask") rawResponse = options.value;
         }
-      } else if (node.type === "bpmn:UserTask" && !structuredAnswer) {
-        rawResponse = options.value;
-        const decision = { "承認": "approve", "再検討": "revise", "中止": "cancel" }[options.value] ?? options.value;
-        if (!["approve", "revise", "cancel"].includes(decision)) {
-          throw new Error("Expected approve, revise or cancel. 回答を受け付けられませんでした。next で応答 ID を確認し、承認・再検討・中止のいずれかを指定してください。");
+        if (structuredAnswer) value = { ...state.partial, ...value };
+        if (node.type === "bpmn:UserTask") value = normalizeSplitEnums(node.contract, value, key);
+        if (options.partial) {
+          const { required, ...partialSchema } = node.contract.output_schema;
+          verifySplitValue(partialSchema, value, key + " partial outputs");
+          recordEvent(state, "partial-response", key, { fields: Object.keys(value), inputs: structuredClone(inputs), rawResponse, outputs: structuredClone(value) });
+          state.partial = value;
+          state.responseId = randomUUID();
+          await saveState(filename, state);
+          return report(state, model);
         }
-        value = { decision };
-      } else {
-        value = JSON.parse(options.value ?? "null");
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object");
-        if (node.type === "bpmn:UserTask") rawResponse = options.value;
+        verifySplitOutput(node.contract, value, inputs, key);
+      } catch (error) {
+        if (error.code?.startsWith("split_")) throw error;
+        const code = node.type === "bpmn:ServiceTask" ? "split_execution_failed" : "split_invalid_response";
+        const failure = splitFailure(code, error.message, state);
+        failure.cause = error;
+        throw failure;
       }
-      if (structuredAnswer) value = { ...state.partial, ...value };
-      if (node.type === "bpmn:UserTask") value = normalizeSplitEnums(node.contract, value, key);
-      if (options.partial) {
-        const { required, ...partialSchema } = node.contract.output_schema;
-        verifySplitValue(partialSchema, value, key + " partial outputs");
-        recordEvent(state, "partial-response", key, { fields: Object.keys(value), inputs: structuredClone(inputs), rawResponse, outputs: structuredClone(value) });
-        state.partial = value;
-        state.responseId = randomUUID();
-        await saveState(filename, state);
-        return report(state, model);
-      }
-      verifySplitOutput(node.contract, value, inputs, key);
       const actor = node.type === "bpmn:UserTask" ? "user" : node.type === "bpmn:ServiceTask" ? "service" : "agent";
       recordEvent(state, "completed", key, { actor, inputs: structuredClone(inputs), outputs: structuredClone(value),
         ...(node.type === "bpmn:UserTask" && { rawResponse }),

@@ -235,6 +235,10 @@ test("split partial enum responses normalize labels and preserve the retry token
   const stateFile = join(runs, runId + ".json");
   const before = readFileSync(stateFile);
   assert.throws(() => run("respond", runId, responseId, "--partial", "--value", '{"color":"azure"}'), /invalid output color/);
+  assert.throws(
+    () => run("respond", runId, responseId, "--partial", "--value", '{"color":"azure"}', "--json"),
+    /"code":"split_invalid_response".*"step":"P90006-00001#Choose".*"revision":1/
+  );
   assert.deepEqual(readFileSync(stateFile), before);
   state = JSON.parse(run("respond", runId, responseId, "--partial", "--value", '{"color":"青"}'));
   assert.equal(state.next.key, "P90006-00001#Choose");

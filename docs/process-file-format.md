@@ -372,3 +372,19 @@ rawResponse は CLI に渡した値です。共有する場合は、これらの
 図は標準出力に出し、元の .mmd と実行記録は更新しません。実行開始時と
 定義が異なる場合は、経路と図の対応を保てないため図の生成を停止します。
 その場合も JSON の履歴は参照できます。
+
+### split-run のエラー形式
+
+`split-run start`、`respond`、`reconcile` に `--json` を指定すると、失敗時の標準エラーに JSON を出力します。成功時の出力と終了コードは従来どおりです。エラーには `code` があり、特定できる場合は `runId`、`step`、`revision` も含みます。入力値やハンドラー例外の原文を含めません。
+
+| code | 意味 |
+| --- | --- |
+| split_stale_response | 応答 ID が現在の値と異なる |
+| split_reconcile_required | 外部処理が照合待ち |
+| split_no_pending_effect | 照合対象の外部処理がない |
+| split_reconcile_unknown | 外部処理の結果を確定できない |
+| split_finished | 実行が完了済み |
+| split_invalid_response | 応答の形式または値を受理できない |
+| split_execution_failed | その他の実行失敗 |
+
+引き継ぎからの `resume` は既存の構文で実行します。保存済みイベントは `split-run history` で確認できます。
