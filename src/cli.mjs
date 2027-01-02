@@ -120,7 +120,9 @@ try {
 } catch (error) {
   if (process.argv[2] === "split-run" && process.argv.includes("--json")) {
     console.error(JSON.stringify({
-      code: typeof error.code === "string" && error.code.startsWith("split_") ? error.code : "split_execution_failed",
+      code: typeof error.code !== "string" ? "split_execution_failed"
+        : error.code.startsWith("ERR_PARSE_ARGS") ? "split_usage"
+        : error.code.startsWith("split_") ? error.code : "split_execution_failed",
       runId: error.runId, step: error.step, revision: error.revision
     }));
   } else if (process.argv.includes("--json") && ["output_validation", "validation_retry_limit"].includes(error.code)) {

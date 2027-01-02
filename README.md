@@ -21,7 +21,7 @@ BPMN は、仕事の流れを図で表すための標準です。たとえば「
 
 通常の Task は呼び出し側のエージェントが作業し、User Task は人が操作や判断を行います。Service Task では、呼び出し側が `--allow-handlers` を指定すると CLI が対応する JavaScript を実行します。
 
-実行できる BPMN 要素や条件式の書き方は [split-v1 の定義形式](docs/process-file-format.md#split-v1-の実行範囲) を参照してください。
+繰り返しやタイマーなど、実行に対応していない指定を含む定義は、開始時と `split-check` で拒否します。実行できる BPMN 要素や条件式の書き方は [split-v1 の定義形式](docs/process-file-format.md#split-v1-の実行範囲) を参照してください。
 
 ## 既存の Skill の処理を図でたどる
 
@@ -105,7 +105,7 @@ Sonnet 5.6 の試験では Codex が CLI を操作し、Claude Code の Sonnet �
 
 今後の Claude 試験は [Codex から Claude Code を呼び出す手順](docs/claude-code-testing.md) で進めます。
 
-Claude Code で確認した分岐や再開の手順、実行結果は [TODO.md の動作確認記録](TODO.md) にまとめています。
+Claude Code で確認した分岐や再開の手順、実行結果は [動作確認記録](docs/claude-code-test-log.md) にまとめています。
 
 ## クイックスタート
 
@@ -243,9 +243,11 @@ npm test
 npm run build:bundle:zip
 ```
 
-版数は `package.json` で管理し、生成先は `bundle/miku-bpmn-<version>.zip` です。タグ `v<version>` と GitHub Release は人が作成します。ワークフローが版数を照合し、既存の Release に ZIP を添付します。`workflow_dispatch` から既存タグの ZIP を再生成できます。
+版数は `package.json` で管理し、生成先は `bundle/miku-bpmn-<version>.zip` です。タグ `v<version>` と GitHub Release は人が作成します。ワークフローが版数を照合し、既存の Release に ZIP を添付します。ZIP に収録しない資料へのリンクは、生成時に該当タグの GitHub の URL に置き換えます。`workflow_dispatch` から既存タグの ZIP を再生成できます。
 
 workplace/ は .gitkeep を除き作業用です。.codex/skills/、.DS_Store、node_modules/、bundle/ は管理対象外です。
+
+分割形式の仕様は [docs/process-file-format.md](docs/process-file-format.md) を正本とします。miku-bpmn-skills は CLI を更新するときに、同梱する仕様書にも変更を反映します。
 
 [分離計画](docs/migration.md) · [開発規約](docs/miku-soft-reference.md) · [残項目](TODO.md)
 

@@ -1,6 +1,6 @@
 # P9xxxx 対話テスト
 
-[設計と人役の台本](../docs/p9xxxx-execution-ux.md) を観測者が使用します。
+[設計と人役の台本](https://github.com/igapyon/miku-bpmn-skills/blob/devel/docs/p9xxxx-execution-ux.md) を観測者が使用します。
 
 実行役には対象リポジトリの skills/igapyon-miku-bpmn/SKILL.md と、入口のファイルへのパス、今回の依頼を渡してください。観測者向けの設計書は実行役に渡さないでください。
 

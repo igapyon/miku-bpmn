@@ -594,3 +594,146 @@ test("split-check and start both reject an unreachable child step", t => {
   assert.throws(() => cli("split-check", definitions), /Unreachable step Unused/);
   assert.throws(() => run("start", join(definitions, "P90006-00000.bpmn")), /Unreachable step Unused/);
 });
+
+function customDefinition(t, nodes, flows, { contracts = {}, script } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "miku-custom-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const xml = nodes.map(([type, id, body = ""]) => `<bpmn:${type} id="${id}">${body}</bpmn:${type}>`).join("") +
+    flows.map(([id, from, to, condition]) => `<bpmn:sequenceFlow id="${id}" sourceRef="${from}" targetRef="${to}">` +
+      (condition ? `<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${condition}</bpmn:conditionExpression>` : "") +
+      "</bpmn:sequenceFlow>").join("");
+  const write = (body = xml, extra = "") => writeFileSync(join(dir, "Custom.bpmn"),
+    '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:test">' +
+    `<bpmn:process id="Custom">${body}</bpmn:process>${extra}</bpmn:definitions>`);
+  write();
+  writeFileSync(join(dir, "Custom.md"), ["<!-- miku-bpmn: split-v1 -->", "# Custom [miku:bpmn:process:Custom]",
+    ...nodes.map(([type, id]) => `## ${id} [miku:bpmn:${type}:${id}]\n\n` +
+      (contracts[id] ? "```miku\n" + contracts[id] + "\n```\n" : "")),
+    ...flows.map(([id]) => `<!-- miku:anchor ${id} -->`)].join("\n\n") + "\n");
+  if (script) writeFileSync(join(dir, "Custom.mjs"), script);
+  const file = join(dir, "Custom.bpmn");
+  const runs = join(dir, "runs");
+  return { dir, file, runs, xml, write,
+    run: (...args) => JSON.parse(cli("split-run", ...args, "--run-dir", runs)),
+    fail(...args) {
+      try { cli("split-run", ...args, "--run-dir", runs, "--json"); }
+      catch (error) { return JSON.parse(error.stderr); }
+      assert.fail("Expected a failure");
+    } };
+}
+const line = [["f1", "S", "A"], ["f2", "A", "E"]];
+const routes = [["f1", "S", "A"], ["f2", "A", "G"], ["f3", "G", "E", 'A.r == "yes"'], ["f4", "G", "N", 'A.r == "no"']];
+const routeNodes = type => [["startEvent", "S"], [type, "A"], ["exclusiveGateway", "G"], ["endEvent", "E"], ["endEvent", "N"]];
+
+test("split-run and split-check reject BPMN semantics they would otherwise ignore", t => {
+  const cases = [
+    [[["startEvent", "S"], ["task", "A", "<bpmn:multiInstanceLoopCharacteristics/>"], ["endEvent", "E"]], line, /A: loop or multi-instance/],
+    [[["startEvent", "S"], ["task", "A", "<bpmn:standardLoopCharacteristics/>"], ["endEvent", "E"]], line, /A: loop or multi-instance/],
+    [[["startEvent", "S", "<bpmn:timerEventDefinition/>"], ["task", "A"], ["endEvent", "E"]], line, /S: event definition/],
+    [[["startEvent", "S"], ["task", "A"], ["endEvent", "E", "<bpmn:errorEventDefinition/>"]], line, /E: event definition/],
+    [[["startEvent", "S"], ["task", "A"], ["endEvent", "E"]], [line[0], ["f2", "A", "E", "A.ok == true"]], /f2: condition/]
+  ];
+  for (const [nodes, flows, expected] of cases) {
+    const custom = customDefinition(t, nodes, flows);
+    cli("mermaid", custom.file);
+    assert.throws(() => custom.run("start", custom.file), expected);
+    assert.throws(() => cli("split-check", custom.dir), expected);
+    assert.equal(custom.fail("start", custom.file).code, "split_invalid_definition");
+  }
+  const custom = customDefinition(t, [["startEvent", "S"], ["task", "A"], ["endEvent", "E"]], line);
+  custom.write(custom.xml, '<bpmn:process id="Other"/>');
+  assert.throws(() => custom.run("start", custom.file), /Other: a second Process/);
+  custom.write(custom.xml.replace("<bpmn:task id=", '<bpmn:task isForCompensation="true" id='));
+  assert.throws(() => custom.run("start", custom.file), /A: compensation marker/);
+});
+
+test("split-run reserves the input step ID for process inputs", t => {
+  const custom = customDefinition(t, [["startEvent", "S"], ["task", "input"], ["endEvent", "E"]],
+    [["f1", "S", "input"], ["f2", "input", "E"]]);
+  assert.throws(() => custom.run("start", custom.file), /Reserved step ID: input/);
+});
+
+for (const external of [false, true]) {
+  test(`a routing failure keeps the ${external ? "external " : ""}service result and never repeats the handler`, t => {
+    const custom = customDefinition(t, routeNodes("serviceTask"), routes, {
+      contracts: external ? { A: "effect: external" } : {},
+      script: 'import { appendFileSync } from "node:fs";\n// miku:anchor A\nfunction A({ workDir }) { appendFileSync(workDir + "/count", "x"); return { r: "other" }; }\n' +
+        "export const handlers = { A };\nexport const reconcilers = { A };\n"
+    });
+    const { runId, next } = custom.run("start", custom.file, "--work-dir", custom.dir);
+    const failure = custom.fail("respond", runId, next.responseId, "--allow-handlers");
+    assert.equal(failure.code, "split_route_failed");
+    assert.equal(failure.step, "Custom#A");
+    const state = custom.run("next", runId);
+    assert.equal(state.status, "route_failed");
+    assert.deepEqual(state.next.outputs, { r: "other" });
+    assert.equal(state.next.kind, "service");
+    assert.match(state.next.reason, /No matching decision at G/);
+    assert.equal(custom.fail("respond", runId, next.responseId, "--allow-handlers").code, "split_route_failed");
+    assert.equal(custom.fail("reconcile", runId, next.responseId, "--allow-handlers").code, "split_no_pending_effect");
+    assert.equal(readFileSync(join(custom.dir, "count"), "utf8"), "x");
+    assert.equal(custom.run("history", runId).events.at(-1).kind, "route-failed");
+  });
+}
+
+test("a task or user answer can be corrected after a routing failure", t => {
+  for (const type of ["task", "userTask"]) {
+    const custom = customDefinition(t, routeNodes(type), routes, {
+      contracts: { A: "output_schema: {type: object, properties: {r: {type: string}}, required: [r]}" }
+    });
+    const { runId, next } = custom.run("start", custom.file);
+    assert.equal(custom.fail("respond", runId, next.responseId, "--value", '{"r":"other"}').code, "split_route_failed");
+    const failed = custom.run("next", runId);
+    assert.equal(failed.status, "route_failed");
+    assert.equal(failed.next.responseId, next.responseId);
+    assert.deepEqual(failed.next.inputs, { input: {} });
+    const done = custom.run("respond", runId, next.responseId, "--value", '{"r":"yes"}');
+    assert.equal(done.key, "Custom#E");
+    assert.deepEqual(done.results.A, { r: "yes" });
+    const { events } = custom.run("history", runId);
+    assert.deepEqual(events.filter(event => event.key === "Custom#A").map(event => [event.kind, event.visit]),
+      [["route-failed", 1], ["completed", 1]]);
+  }
+});
+
+test("split-run JSON errors distinguish recovery causes", t => {
+  const custom = customDefinition(t, [["startEvent", "S"], ["task", "A"], ["endEvent", "E"]], line);
+  const missing = "00000000-0000-0000-0000-000000000000";
+  const { runId, next } = custom.run("start", custom.file);
+  assert.deepEqual(custom.fail("next", missing), { code: "split_run_not_found", runId: missing });
+  assert.equal(custom.fail("start", custom.file, "--inputs", "[]").code, "split_invalid_inputs");
+  assert.equal(custom.fail("start", join(custom.dir, "Missing.bpmn")).code, "split_invalid_definition");
+  assert.equal(custom.fail("next", runId, "--unknown").code, "split_usage");
+  for (const [operation, option] of [["next", ["--value", "x"]], ["respond", ["--stop-after", "A"]]]) {
+    const args = operation === "respond" ? [runId, next.responseId] : [runId];
+    assert.equal(custom.fail(operation, ...args, ...option).code, "split_usage");
+  }
+  const lock = join(custom.runs, runId + ".json.lock");
+  writeFileSync(lock, "");
+  assert.deepEqual(custom.fail("next", runId), { code: "split_locked", runId });
+  rmSync(lock);
+  writeFileSync(join(custom.dir, "Custom.md"), readFileSync(join(custom.dir, "Custom.md"), "utf8") + "\n");
+  const changed = custom.fail("next", runId);
+  assert.equal(changed.code, "split_definition_changed");
+  assert.equal(changed.step, "Custom#A");
+});
+
+test("partial answers defer conditional requirements and accept schemas with $id", t => {
+  const schema = `output_schema:
+  $id: "https://example.com/answer"
+  type: object
+  properties: {decision: {enum: [ok, no]}, reason: {type: string}}
+  required: [decision]
+  allOf:
+    - if: {properties: {decision: {const: ok}}}
+      then: {required: [reason], properties: {reason: {type: string}}}`;
+  const custom = customDefinition(t, [["startEvent", "S"], ["userTask", "A"], ["endEvent", "E"]], line, { contracts: { A: schema } });
+  let state = custom.run("start", custom.file);
+  const { runId } = state;
+  assert.equal(custom.fail("respond", runId, state.next.responseId, "--partial", "--value", '{"decision":"bad"}').code, "split_invalid_response");
+  state = custom.run("respond", runId, state.next.responseId, "--partial", "--value", '{"decision":"ok"}');
+  assert.deepEqual(state.next.partial, { decision: "ok" });
+  assert.equal(custom.fail("respond", runId, state.next.responseId, "--value", "{}").code, "split_invalid_response");
+  state = custom.run("respond", runId, state.next.responseId, "--value", '{"reason":"checked"}');
+  assert.deepEqual(state.results.A, { decision: "ok", reason: "checked" });
+});
