@@ -81,6 +81,23 @@ test("split run rejects an unsupported state version without changing it", t => 
   assert.deepEqual(readFileSync(stateFile), before);
 });
 
+test("split-check suggests the missing flow anchor and leaves diagram generation to mermaid", t => {
+  const { definitions } = workspace(t);
+  const base = join(definitions, "P90013-00000");
+  const md = readFileSync(base + ".md", "utf8");
+  writeFileSync(base + ".md", md.replace("<!-- miku:anchor Begin -->", ""));
+  assert.throws(() => cli("split-check", definitions), /missing anchor Begin \(bpmn:SequenceFlow\).*<!-- miku:anchor Begin -->/);
+  writeFileSync(base + ".md", md);
+  rmSync(base + ".mmd");
+  assert.throws(() => cli("split-check", definitions), /missing diagram.*mermaid .*P90013-00000\.bpmn/);
+  assert.throws(() => statSync(base + ".mmd"), { code: "ENOENT" });
+  writeFileSync(base + ".mmd", "old");
+  assert.throws(() => cli("split-check", definitions), /outdated diagram.*mermaid/);
+  assert.equal(readFileSync(base + ".mmd", "utf8"), "old");
+  cli("mermaid", base + ".bpmn");
+  assert.equal(JSON.parse(cli("split-check", definitions)).definitions, 2);
+});
+
 test("P90013 retries an invalid proposal at the same response ID", t => {
   const { dir, definitions, runs, run } = workspace(t);
   let state = JSON.parse(run("start", "P90013-00000", "--definition-root", definitions, "--work-dir", dir));
@@ -421,6 +438,24 @@ test("failed external write is reconciled without executing it again", t => {
   assert.equal(events.find(event => event.kind === "completed" && event.key.endsWith("#Write")).visit, effectVisit);
 });
 
+
+test("P90013 reconciliation does not credit a rejected same-version proposal", t => {
+  const { dir, definitions, run } = workspace(t);
+  const { runId } = JSON.parse(run("start", "P90013", "--definition-root", definitions, "--work-dir", dir));
+  const respond = (...args) => {
+    const state = JSON.parse(run("next", runId));
+    return JSON.parse(run("respond", runId, state.next.responseId, ...args));
+  };
+  respond("--allow-handlers");
+  respond("--value", '{"proposed":"1.2.3","reason":"same version"}');
+  const approved = respond("--value", "approve");
+  assert.throws(() => respond("--allow-handlers"), /Expected a higher version/);
+  const recovered = JSON.parse(run("reconcile", runId, approved.next.responseId, "--allow-handlers"));
+  assert.equal(recovered.status, "waiting");
+  assert.equal(recovered.next.key, "P90013-00000#Write");
+  const { events } = JSON.parse(run("history", runId));
+  assert.equal(events.find(event => event.kind === "reconciled").outcome, "not-applied");
+});
 
 test("confirmed unapplied external write can be retried with a new execution ID", t => {
   const { dir, definitions, run } = workspace(t);

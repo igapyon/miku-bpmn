@@ -3,6 +3,7 @@ import { adjacentLocations, anchorAt, markdownLocations, xmlLocations } from "./
 import { readSplitContracts } from "./split-contract.mjs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
+import { argv } from "node:process";
 import { readBpmn } from "./bpmn.mjs";
 
 const marker = "<!-- miku-bpmn: split-v1 -->";
@@ -59,7 +60,15 @@ export async function splitCommand(command, file, options) {
   const handlers = scriptAnchors(scripts ?? "", base + ".mjs");
   const serviceIds = elements.filter(node => node.$type === "bpmn:ServiceTask").map(node => node.id);
   for (const [actual, expected, suffix] of [[docs, ids, ".md"], [handlers, new Set(serviceIds), ".mjs"]]) {
-    for (const id of expected) if (!actual.has(id)) throw new Error(base + suffix + ": missing anchor " + id);
+    for (const id of expected) {
+      if (actual.has(id)) continue;
+      const type = types.get(id);
+      const tag = type.slice("bpmn:".length);
+      const example = suffix === ".mjs" ? "// miku:anchor " + id
+        : type === "bpmn:SequenceFlow" ? "<!-- miku:anchor " + id + " -->"
+        : "## Title [miku:bpmn:" + tag[0].toLowerCase() + tag.slice(1) + ":" + id + "]";
+      throw new Error(base + suffix + ": missing anchor " + id + " (" + type + "). Example: " + example);
+    }
     for (const id of actual.keys()) if (!expected.has(id)) throw new Error(base + suffix + ": unknown anchor " + id);
   }
   const contracts = readSplitContracts(md, ids);
@@ -70,15 +79,19 @@ export async function splitCommand(command, file, options) {
   }
   if (command === "trace") return render(process, elements.slice(1), options.overlay);
   const diagram = render(process, elements.slice(1));
-  if (command === "mermaid") {
-    if (options.check) {
-      if (await optional(base + ".mmd") !== diagram) throw new Error(base + ".mmd: regenerate diagram");
-    } else await writeFile(base + ".mmd", diagram);
+  if (command === "mermaid" && !options.check) {
+    await writeFile(base + ".mmd", diagram);
     return;
   }
-  if (command === "locate") {
+  if (command === "mermaid" || command === "locate") {
     const mmd = await optional(base + ".mmd");
-    if (mmd !== null && mmd !== diagram) throw new Error(base + ".mmd: regenerate diagram");
+    if (mmd !== diagram && (command === "mermaid" || mmd !== null)) {
+      const reason = mmd === null ? "missing diagram" : "outdated diagram";
+      const quote = path => "'" + path.replaceAll("'", "'\\''") + "'";
+      const cli = quote(argv[1] ?? "miku-bpmn.mjs");
+      throw new Error(base + ".mmd: " + reason + "; regenerate diagram with: node " + cli + " mermaid " + quote(base + ".bpmn"));
+    }
+    if (command === "mermaid") return;
     const locations = {
       ".bpmn": xmlLocations(xml, ids),
       ".md": markdownLocations(markdownWithoutExamples, docs, md),

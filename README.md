@@ -91,6 +91,19 @@ node miku-bpmn.mjs --version
 node miku-bpmn.mjs --help
 ```
 
+### 動作環境
+
+CLI の実行には Node.js 22 以上が必要です。エージェントから CLI を呼び出す場合は、次の環境で動作を確認しています。
+
+| OS | エージェント | モデル | 推論の強さ |
+| --- | --- | --- | --- |
+| macOS | OpenAI Codex | GPT-6 Luna | Medium |
+| macOS | Claude Code | Haiku 5.5 | Medium |
+
+今後の Claude 試験は [Codex から Claude Code を呼び出す手順](docs/claude-code-testing.md) で進めます。
+
+Claude Code で確認した分岐や再開の手順、実行結果は [TODO.md の動作確認記録](TODO.md) にまとめています。
+
 ## クイックスタート
 
 原稿レビューのうち、人が「承認」「再検討」「中止」を選び、その結果を記録する部分を試します。まず、開始直後の出力を見てみましょう。以下は JSON の抜粋です。

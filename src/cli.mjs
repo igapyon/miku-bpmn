@@ -122,6 +122,9 @@ try {
     console.error(JSON.stringify({code:error.code, step:error.step, retryable:error.retryable, attempts:error.attempts, retryLimit:error.retryLimit, message:error.message}));
   } else {
     console.error(`[miku-bpmn] ${error.message}`);
+    if (error.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION" && /^Unknown option '--input(?:=|')/.test(error.message)) {
+      console.error("Use --inputs JSON to pass starting values.");
+    }
   }
   process.exitCode = 1;
 }
