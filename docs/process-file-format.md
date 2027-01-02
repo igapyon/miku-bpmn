@@ -123,6 +123,9 @@ node src/cli.mjs split-run reconcile RUN_ID RESPONSE_ID --allow-handlers --run-d
 `{status: "unknown"}` では待機を保持します。照合関数を読み取り専用に実装し、
 対象システムで結果が確認できない場合は unknown を返します。
 
+P90013 で現在と同じ版数を提案すると、Write は更新を拒否します。照合すると `not-applied` で Write に戻ります。
+同じ入力で再実行しても拒否されるので、新しい run を開始し、現在より高い版数を提案してください。
+
 強制終了で .lock が残った場合は、その run を使用するプロセスがいないことを確かめ、
 該当 run の .lock だけを取り除いてから next で待機位置を確認します。
 
@@ -253,6 +256,14 @@ split-check に定義のディレクトリを指定すると、子ディレク�
 理由をまとめて報告し、異常終了します。検査中に個別の .mjs は実行しません。
 
     node src/cli.mjs split-check tests/processes/P90013
+
+図がない場合や古い場合は、対象の .bpmn を指定して `mermaid` で図を生成し、再度検査します。
+
+    node src/cli.mjs mermaid tests/processes/P90013/P90013-00000.bpmn
+    node src/cli.mjs split-check tests/processes/P90013
+
+Bash や zsh で出力を `head` などに渡すと、通常は最後のコマンドの終了コードが返ります。
+検査の失敗を検出するには、パイプに渡す前に `set -o pipefail` を設定します。
 
 ランタイムの ZIP 生成時には、梱包する CLI の版数を照合します。各 Skill が配布する定義の一括検査は、定義を管理する側で行います。
 
